@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 from agentgate.agent.versions import V1, V2
-from agentgate.gate import run_cases
 from agentgate.golden import Category, GoldenCase
+from agentgate.runner import run_cases
 from fakes import ScriptedClient, text, tool
 
 FIX = GoldenCase(

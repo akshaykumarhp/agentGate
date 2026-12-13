@@ -41,7 +41,8 @@ ignore = ["PLR2004"] # magic values are fine in a data generator and tests
 max-args = 7  # keyword-only domain calls such as store.propose
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101", "PLR2004"]
+"tests/**" = ["S101", "PLR2004", "PLR0913"]
+"infra/tests/**" = ["S101"]
 
 [tool.mypy]
 python_version = "3.12"
@@ -50,7 +51,7 @@ files = ["src", "tests"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["tests"]
+pythonpath = ["tests", "infra"]
 addopts = "-q --strict-markers --strict-config"
 
 [tool.coverage.run]

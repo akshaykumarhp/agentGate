@@ -1,0 +1,4 @@
+# Pinned exactly: CI re-synthesizes and diffs against the committed template, so the CDK
+# version must not drift. Bump deliberately, then rerun `python infra/app.py` and commit.
+aws-cdk-lib==2.279.0
+constructs==10.8.1

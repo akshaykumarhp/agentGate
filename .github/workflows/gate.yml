@@ -1,0 +1,99 @@
+name: agent-gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.12"
+
+jobs:
+  quality:
+    name: Lint, types, tests
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+      - run: pip install -e '.[dev]'
+      - run: ruff check .
+      - run: ruff format --check .
+      - run: mypy
+      - run: pytest --cov --cov-report=term-missing:skip-covered --cov-fail-under=85
+
+  gate-v2:
+    name: Gate v2 (must be PROMOTED)
+    needs: quality
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+      - run: pip install -e .
+      # Replay mode: recorded model responses, no API key, identical result every run.
+      - run: agentgate check v2 --mode replay --quiet
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: audit-v2
+          path: audit/
+
+  gate-v1-selftest:
+    name: Gate self-test (v1 must be BLOCKED)
+    needs: quality
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+      - run: pip install -e .
+      # Exit 1 means "the gate ran and blocked". Anything else, including 2 ("the gate itself
+      # failed"), fails this job, so a crashing gate can never pass as a blocking one.
+      - name: Expect BLOCKED (exit code 1)
+        run: |
+          set +e
+          agentgate check v1 --mode replay --quiet
+          code=$?
+          echo "exit code: $code"
+          test "$code" -eq 1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: audit-v1
+          path: audit/
+
+  infra:
+    name: CDK synth and tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: pip install -r infra/requirements.txt pytest
+      - run: pytest infra/tests -q
+      # The committed template must match what the code synthesizes (no drift).
+      - run: python infra/app.py
+      - run: git diff --exit-code infra/synth/

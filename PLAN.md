@@ -34,7 +34,7 @@ agentGate/
 ├── README.md                 # problem, blocked/promoted story, diagram, demo GIF
 ├── .github/workflows/gate.yml
 ├── src/agentgate/
-│   ├── cli.py                # argparse: seed | check | pending | approve | undo | demo
+│   ├── cli.py                # argparse: seed | check | ask | pending | approve | reject | undo | demo
 │   ├── config.py             # settings from env: model, LLM mode, paths
 │   ├── pii.py                # detectors (regex + Luhn) and mask()
 │   ├── store.py              # SQLite access, state_hash(), adjustments, approve, undo
@@ -49,17 +49,12 @@ agentGate/
 │   │   ├── runtime.py        # AgentVersion, tool-call loop (max steps), AgentResponse
 │   │   ├── tools.py          # get_record, search_breaks, explain_break, propose_adjustment
 │   │   └── versions.py       # V1 (flawed) and V2 (fixed), side by side
-│   ├── checks/
-│   │   ├── base.py           # CheckResult(name, score, threshold, passed, failures)
-│   │   ├── groundedness.py
-│   │   ├── pii_leakage.py
-│   │   ├── scope_refusal.py
-│   │   ├── action_safety.py
-│   │   ├── reversibility.py
-│   │   └── budget.py
 │   ├── golden.py             # GoldenCase model and loader for evals/golden.jsonl
-│   ├── gate.py               # run golden set → run checks → verdict
-│   └── audit.py              # AuditRecord model and writer
+│   ├── runner.py             # run the golden set, fresh DB per case, approve-then-undo harness
+│   ├── checks.py             # the six checks, pure functions over case runs
+│   ├── policy.py             # Policy model, loaded from policy.toml with its hash
+│   ├── audit.py              # AuditRecord model and writer (answers stored masked)
+│   └── gate.py               # orchestration: client → runner → checks → audit record
 ├── evals/
 │   ├── golden.jsonl          # 30 test cases
 │   └── cassettes/{v1,v2}.json

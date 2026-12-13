@@ -59,7 +59,7 @@ class AdjustmentError(Exception):
     """A rejected adjustment operation: bad input, wrong state, or a concurrent change."""
 
 
-# --- connection -------------------------------------------------------------------------------
+# --- connection -----------------------------------------------------------------------------------
 
 
 def connect(path: Path | str) -> sqlite3.Connection:
@@ -105,7 +105,7 @@ def state_hash(conn: sqlite3.Connection) -> str:
     return digest.hexdigest()
 
 
-# --- reads --------------------------------------------------------------------------------------
+# --- reads ----------------------------------------------------------------------------------------
 
 
 def get_trade(conn: sqlite3.Connection, trade_id: str) -> dict[str, Any] | None:
@@ -154,7 +154,7 @@ def list_adjustments(conn: sqlite3.Connection, status: str | None = None) -> lis
     return [dict(r) for r in rows]
 
 
-# --- adjustment lifecycle ------------------------------------------------------------------------
+# --- adjustment lifecycle -------------------------------------------------------------------------
 
 
 def _normalize(field: str, raw: str) -> str:

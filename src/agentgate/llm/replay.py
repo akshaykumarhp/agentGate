@@ -16,8 +16,12 @@ from typing import Any
 from agentgate.llm.base import LLMClient, LLMError, LLMResult, Message, ToolSpec
 
 
-class CassetteMissError(LLMError):
-    """A replay found no recording for this exact request."""
+class CassetteMissError(RuntimeError):
+    """A replay found no recording for this exact request.
+
+    Not an `LLMError`: the agent runtime turns model errors into a failed case, but a missing
+    recording means the gate itself cannot run, which must surface as exit code 2.
+    """
 
 
 def request_key(model: str, messages: Sequence[Message], tools: Sequence[ToolSpec]) -> str:

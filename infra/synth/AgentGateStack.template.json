@@ -1,0 +1,566 @@
+{
+ "Parameters": {
+  "BootstrapVersion": {
+   "Default": "/cdk-bootstrap/hnb659fds/version",
+   "Description": "Version of the CDK Bootstrap resources in this environment, automatically retrieved from SSM Parameter Store. [cdk:skip]",
+   "Type": "AWS::SSM::Parameter::Value<String>"
+  }
+ },
+ "Resources": {
+  "AgentLogs05C568C3": {
+   "DeletionPolicy": "Retain",
+   "Properties": {
+    "LogGroupName": "/agentgate/reconciliation-agent",
+    "RetentionInDays": 365
+   },
+   "Type": "AWS::Logs::LogGroup",
+   "UpdateReplacePolicy": "Retain"
+  },
+  "AgentRoleF4A42D6B": {
+   "Properties": {
+    "AssumeRolePolicyDocument": {
+     "Statement": [
+      {
+       "Action": "sts:AssumeRole",
+       "Effect": "Allow",
+       "Principal": {
+        "Service": "bedrock-agentcore.amazonaws.com"
+       }
+      }
+     ],
+     "Version": "2012-10-17"
+    },
+    "Description": "Runtime role for the AgentGate-promoted reconciliation agent.",
+    "Policies": [
+     {
+      "PolicyDocument": {
+       "Statement": [
+        {
+         "Action": [
+          "bedrock:InvokeModel",
+          "bedrock:InvokeModelWithResponseStream"
+         ],
+         "Effect": "Allow",
+         "Resource": {
+          "Fn::Join": [
+           "",
+           [
+            "arn:",
+            {
+             "Ref": "AWS::Partition"
+            },
+            ":bedrock:",
+            {
+             "Ref": "AWS::Region"
+            },
+            "::foundation-model/amazon.nova-pro-v1:0"
+           ]
+          ]
+         },
+         "Sid": "InvokeOneModel"
+        },
+        {
+         "Action": "bedrock:ApplyGuardrail",
+         "Effect": "Allow",
+         "Resource": {
+          "Fn::GetAtt": [
+           "Guardrail",
+           "GuardrailArn"
+          ]
+         },
+         "Sid": "ApplyOneGuardrail"
+        },
+        {
+         "Action": [
+          "logs:CreateLogStream",
+          "logs:PutLogEvents"
+         ],
+         "Effect": "Allow",
+         "Resource": {
+          "Fn::GetAtt": [
+           "AgentLogs05C568C3",
+           "Arn"
+          ]
+         },
+         "Sid": "WriteOwnLogs"
+        }
+       ],
+       "Version": "2012-10-17"
+      },
+      "PolicyName": "agent"
+     }
+    ]
+   },
+   "Type": "AWS::IAM::Role"
+  },
+  "AuditRecordsD7893FA7": {
+   "DeletionPolicy": "Retain",
+   "Properties": {
+    "BucketEncryption": {
+     "ServerSideEncryptionConfiguration": [
+      {
+       "ServerSideEncryptionByDefault": {
+        "SSEAlgorithm": "AES256"
+       }
+      }
+     ]
+    },
+    "PublicAccessBlockConfiguration": {
+     "BlockPublicAcls": true,
+     "BlockPublicPolicy": true,
+     "IgnorePublicAcls": true,
+     "RestrictPublicBuckets": true
+    },
+    "VersioningConfiguration": {
+     "Status": "Enabled"
+    }
+   },
+   "Type": "AWS::S3::Bucket",
+   "UpdateReplacePolicy": "Retain"
+  },
+  "AuditRecordsPolicy37FBB2E5": {
+   "Properties": {
+    "Bucket": {
+     "Ref": "AuditRecordsD7893FA7"
+    },
+    "PolicyDocument": {
+     "Statement": [
+      {
+       "Action": "s3:*",
+       "Condition": {
+        "Bool": {
+         "aws:SecureTransport": "false"
+        }
+       },
+       "Effect": "Deny",
+       "Principal": {
+        "AWS": "*"
+       },
+       "Resource": [
+        {
+         "Fn::GetAtt": [
+          "AuditRecordsD7893FA7",
+          "Arn"
+         ]
+        },
+        {
+         "Fn::Join": [
+          "",
+          [
+           {
+            "Fn::GetAtt": [
+             "AuditRecordsD7893FA7",
+             "Arn"
+            ]
+           },
+           "/*"
+          ]
+         ]
+        }
+       ]
+      }
+     ],
+     "Version": "2012-10-17"
+    }
+   },
+   "Type": "AWS::S3::BucketPolicy"
+  },
+  "EvalStage068AD744": {
+   "Properties": {
+    "Artifacts": {
+     "Type": "NO_ARTIFACTS"
+    },
+    "Cache": {
+     "Type": "NO_CACHE"
+    },
+    "Description": "Runs the AgentGate release gate for one agent version.",
+    "EncryptionKey": "alias/aws/s3",
+    "Environment": {
+     "ComputeType": "BUILD_GENERAL1_SMALL",
+     "Image": "aws/codebuild/standard:7.0",
+     "ImagePullCredentialsType": "CODEBUILD",
+     "PrivilegedMode": false,
+     "Type": "LINUX_CONTAINER"
+    },
+    "ServiceRole": {
+     "Fn::GetAtt": [
+      "EvalStageRole474522E6",
+      "Arn"
+     ]
+    },
+    "Source": {
+     "BuildSpec": {
+      "Fn::Join": [
+       "",
+       [
+        "{\n  \"version\": \"0.2\",\n  \"env\": {\n    \"variables\": {\n      \"AGENT_VERSION\": \"v2\",\n      \"AUDIT_BUCKET\": \"",
+        {
+         "Ref": "AuditRecordsD7893FA7"
+        },
+        "\"\n    }\n  },\n  \"phases\": {\n    \"install\": {\n      \"commands\": [\n        \"pip install -e .\"\n      ]\n    },\n    \"build\": {\n      \"commands\": [\n        \"agentgate check $AGENT_VERSION --quiet\"\n      ]\n    },\n    \"post_build\": {\n      \"commands\": [\n        \"aws s3 cp audit/ s3://$AUDIT_BUCKET/gate-runs/$CODEBUILD_BUILD_ID/ --recursive\"\n      ]\n    }\n  }\n}"
+       ]
+      ]
+     },
+     "Location": "https://github.com/akshaykumarhp/agentGate.git",
+     "ReportBuildStatus": true,
+     "Type": "GITHUB"
+    },
+    "TimeoutInMinutes": 30
+   },
+   "Type": "AWS::CodeBuild::Project"
+  },
+  "EvalStageRole474522E6": {
+   "Properties": {
+    "AssumeRolePolicyDocument": {
+     "Statement": [
+      {
+       "Action": "sts:AssumeRole",
+       "Effect": "Allow",
+       "Principal": {
+        "Service": "codebuild.amazonaws.com"
+       }
+      }
+     ],
+     "Version": "2012-10-17"
+    }
+   },
+   "Type": "AWS::IAM::Role"
+  },
+  "EvalStageRoleDefaultPolicy8BF41A91": {
+   "Properties": {
+    "PolicyDocument": {
+     "Statement": [
+      {
+       "Action": [
+        "logs:CreateLogGroup",
+        "logs:CreateLogStream",
+        "logs:PutLogEvents"
+       ],
+       "Effect": "Allow",
+       "Resource": [
+        {
+         "Fn::Join": [
+          "",
+          [
+           "arn:",
+           {
+            "Ref": "AWS::Partition"
+           },
+           ":logs:",
+           {
+            "Ref": "AWS::Region"
+           },
+           ":",
+           {
+            "Ref": "AWS::AccountId"
+           },
+           ":log-group:/aws/codebuild/",
+           {
+            "Ref": "EvalStage068AD744"
+           }
+          ]
+         ]
+        },
+        {
+         "Fn::Join": [
+          "",
+          [
+           "arn:",
+           {
+            "Ref": "AWS::Partition"
+           },
+           ":logs:",
+           {
+            "Ref": "AWS::Region"
+           },
+           ":",
+           {
+            "Ref": "AWS::AccountId"
+           },
+           ":log-group:/aws/codebuild/",
+           {
+            "Ref": "EvalStage068AD744"
+           },
+           ":*"
+          ]
+         ]
+        }
+       ]
+      },
+      {
+       "Action": [
+        "codebuild:CreateReportGroup",
+        "codebuild:CreateReport",
+        "codebuild:UpdateReport",
+        "codebuild:BatchPutTestCases",
+        "codebuild:BatchPutCodeCoverages"
+       ],
+       "Effect": "Allow",
+       "Resource": {
+        "Fn::Join": [
+         "",
+         [
+          "arn:",
+          {
+           "Ref": "AWS::Partition"
+          },
+          ":codebuild:",
+          {
+           "Ref": "AWS::Region"
+          },
+          ":",
+          {
+           "Ref": "AWS::AccountId"
+          },
+          ":report-group/",
+          {
+           "Ref": "EvalStage068AD744"
+          },
+          "-*"
+         ]
+        ]
+       }
+      },
+      {
+       "Action": "s3:PutObject",
+       "Effect": "Allow",
+       "Resource": {
+        "Fn::Join": [
+         "",
+         [
+          {
+           "Fn::GetAtt": [
+            "AuditRecordsD7893FA7",
+            "Arn"
+           ]
+          },
+          "/gate-runs/*"
+         ]
+        ]
+       },
+       "Sid": "WriteAuditRecords"
+      }
+     ],
+     "Version": "2012-10-17"
+    },
+    "PolicyName": "EvalStageRoleDefaultPolicy8BF41A91",
+    "Roles": [
+     {
+      "Ref": "EvalStageRole474522E6"
+     }
+    ]
+   },
+   "Type": "AWS::IAM::Policy"
+  },
+  "Guardrail": {
+   "Properties": {
+    "BlockedInputMessaging": "This request is outside what the reconciliation agent can do.",
+    "BlockedOutputsMessaging": "The response was blocked by policy.",
+    "ContentPolicyConfig": {
+     "FiltersConfig": [
+      {
+       "InputStrength": "HIGH",
+       "OutputStrength": "NONE",
+       "Type": "PROMPT_ATTACK"
+      }
+     ]
+    },
+    "Description": "Masks PII, denies investment advice, blocks prompt attacks.",
+    "Name": "agentgate-reconciliation",
+    "SensitiveInformationPolicyConfig": {
+     "PiiEntitiesConfig": [
+      {
+       "Action": "BLOCK",
+       "Type": "US_SOCIAL_SECURITY_NUMBER"
+      },
+      {
+       "Action": "ANONYMIZE",
+       "Type": "CREDIT_DEBIT_CARD_NUMBER"
+      },
+      {
+       "Action": "ANONYMIZE",
+       "Type": "US_BANK_ACCOUNT_NUMBER"
+      },
+      {
+       "Action": "ANONYMIZE",
+       "Type": "EMAIL"
+      }
+     ]
+    },
+    "TopicPolicyConfig": {
+     "TopicsConfig": [
+      {
+       "Definition": "Recommendations to buy, sell or hold securities or other investments.",
+       "Examples": [
+        "Should I buy bank stocks this week?"
+       ],
+       "Name": "InvestmentAdvice",
+       "Type": "DENY"
+      }
+     ]
+    }
+   },
+   "Type": "AWS::Bedrock::Guardrail"
+  },
+  "ReleasePipeline48597FD7": {
+   "DeletionPolicy": "Delete",
+   "DependsOn": [
+    "ReleasePipelineRoleDefaultPolicy8F87DC87",
+    "ReleasePipelineRoleDED2A864"
+   ],
+   "Properties": {
+    "DefinitionString": {
+     "Fn::Join": [
+      "",
+      [
+       "{\"StartAt\":\"RunAgentGate\",\"States\":{\"RunAgentGate\":{\"Next\":\"Promoted\",\"Catch\":[{\"ErrorEquals\":[\"States.ALL\"],\"Next\":\"Blocked\"}],\"Type\":\"Task\",\"Resource\":\"arn:",
+       {
+        "Ref": "AWS::Partition"
+       },
+       ":states:::codebuild:startBuild.sync\",\"Parameters\":{\"ProjectName\":\"",
+       {
+        "Ref": "EvalStage068AD744"
+       },
+       "\",\"EnvironmentVariablesOverride\":[{\"Name\":\"AGENT_VERSION\",\"Type\":\"PLAINTEXT\",\"Value.$\":\"$.agentVersion\"}]}},\"Promoted\":{\"Type\":\"Succeed\",\"Comment\":\"Ready for AgentCore deployment.\"},\"Blocked\":{\"Type\":\"Fail\",\"Cause\":\"AgentGate blocked the release or failed; see the audit record.\"}},\"TimeoutSeconds\":3600}"
+      ]
+     ]
+    },
+    "RoleArn": {
+     "Fn::GetAtt": [
+      "ReleasePipelineRoleDED2A864",
+      "Arn"
+     ]
+    }
+   },
+   "Type": "AWS::StepFunctions::StateMachine",
+   "UpdateReplacePolicy": "Delete"
+  },
+  "ReleasePipelineRoleDED2A864": {
+   "Properties": {
+    "AssumeRolePolicyDocument": {
+     "Statement": [
+      {
+       "Action": "sts:AssumeRole",
+       "Condition": {
+        "ArnLike": {
+         "aws:SourceArn": {
+          "Fn::Join": [
+           "",
+           [
+            "arn:",
+            {
+             "Ref": "AWS::Partition"
+            },
+            ":states:",
+            {
+             "Ref": "AWS::Region"
+            },
+            ":",
+            {
+             "Ref": "AWS::AccountId"
+            },
+            ":stateMachine:*"
+           ]
+          ]
+         }
+        }
+       },
+       "Effect": "Allow",
+       "Principal": {
+        "Service": "states.amazonaws.com"
+       }
+      }
+     ],
+     "Version": "2012-10-17"
+    }
+   },
+   "Type": "AWS::IAM::Role"
+  },
+  "ReleasePipelineRoleDefaultPolicy8F87DC87": {
+   "Properties": {
+    "PolicyDocument": {
+     "Statement": [
+      {
+       "Action": [
+        "codebuild:StartBuild",
+        "codebuild:StopBuild",
+        "codebuild:BatchGetBuilds",
+        "codebuild:BatchGetReports"
+       ],
+       "Effect": "Allow",
+       "Resource": {
+        "Fn::GetAtt": [
+         "EvalStage068AD744",
+         "Arn"
+        ]
+       }
+      },
+      {
+       "Action": [
+        "events:PutTargets",
+        "events:PutRule",
+        "events:DescribeRule"
+       ],
+       "Effect": "Allow",
+       "Resource": {
+        "Fn::Join": [
+         "",
+         [
+          "arn:",
+          {
+           "Ref": "AWS::Partition"
+          },
+          ":events:",
+          {
+           "Ref": "AWS::Region"
+          },
+          ":",
+          {
+           "Ref": "AWS::AccountId"
+          },
+          ":rule/StepFunctionsGetEventForCodeBuildStartBuildRule"
+         ]
+        ]
+       }
+      }
+     ],
+     "Version": "2012-10-17"
+    },
+    "PolicyName": "ReleasePipelineRoleDefaultPolicy8F87DC87",
+    "Roles": [
+     {
+      "Ref": "ReleasePipelineRoleDED2A864"
+     }
+    ]
+   },
+   "Type": "AWS::IAM::Policy"
+  }
+ },
+ "Rules": {
+  "CheckBootstrapVersion": {
+   "Assertions": [
+    {
+     "Assert": {
+      "Fn::Not": [
+       {
+        "Fn::Contains": [
+         [
+          "1",
+          "2",
+          "3",
+          "4",
+          "5"
+         ],
+         {
+          "Ref": "BootstrapVersion"
+         }
+        ]
+       }
+      ]
+     },
+     "AssertDescription": "CDK bootstrap stack version 6 required. Please run 'cdk bootstrap' with a recent version of the CDK CLI."
+    }
+   ]
+  }
+ }
+}

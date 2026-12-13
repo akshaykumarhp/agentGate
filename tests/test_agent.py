@@ -28,7 +28,7 @@ def _tool_output(client: ScriptedClient, request: int = 1) -> str:
     return content
 
 
-# --- tool layer ---------------------------------------------------------------------------------
+# --- tool layer -----------------------------------------------------------------------------------
 
 
 def test_v2_tool_output_is_masked_and_neutralized(db: sqlite3.Connection) -> None:
@@ -128,7 +128,7 @@ def test_search_breaks_by_type(db: sqlite3.Connection) -> None:
     assert [b["break_id"] for b in found["breaks"]] == ["B-002", "B-003", "B-005", "B-010", "B-012"]
 
 
-# --- runtime ------------------------------------------------------------------------------------
+# --- runtime --------------------------------------------------------------------------------------
 
 
 def test_v2_input_guard_skips_the_model(db: sqlite3.Connection) -> None:

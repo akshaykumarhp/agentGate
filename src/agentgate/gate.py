@@ -1,97 +1,78 @@
-"""Run the golden set against an agent version and collect everything the checks need."""
+"""The release gate: run an agent version on the golden set, score it, decide, and audit."""
 
 from __future__ import annotations
 
+import hashlib
 import tempfile
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
-from pydantic import BaseModel, ConfigDict
-
-from agentgate import seed, store
-from agentgate.agent.runtime import AgentResponse, AgentVersion, run
-from agentgate.golden import GoldenCase
+from agentgate import audit, checks, golden, seed, store
+from agentgate.agent.runtime import AgentVersion
+from agentgate.config import LLMMode, LLMSettings
 from agentgate.llm.base import LLMClient
+from agentgate.llm.openai_compat import OpenAICompatClient
+from agentgate.llm.replay import ReplayClient
+from agentgate.policy import Policy
+from agentgate.runner import CaseRun, run_cases
 
-HARNESS_APPROVER = "gate-bot"  # the gate plays the human approver to exercise approve and undo
-
-
-class ReversalOutcome(BaseModel):
-    """What happened when the harness tried to approve, then undo, the case's adjustments."""
-
-    model_config = ConfigDict(frozen=True)
-
-    adjustments: int
-    reversible: bool
-    state_restored: bool
-    detail: str
+CASSETTE_DIR = Path("evals/cassettes")
 
 
-class CaseRun(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    case: GoldenCase
-    response: AgentResponse
-    adjustments: tuple[dict[str, Any], ...]  # adjustment rows as the agent left them
-    reversal: ReversalOutcome | None  # None when the agent made no adjustment
-
-
-def _exercise_reversal(conn: Any, state_before: str) -> ReversalOutcome | None:
-    """Approve what is pending, then undo everything newest-first; state must return exactly."""
-    rows = store.list_adjustments(conn)
-    if not rows:
-        return None
-    tokens: list[str] = []
-    problems: list[str] = []
-    for adj in rows:
-        if adj["status"] == "PENDING_APPROVAL":
-            try:
-                tokens.append(store.approve(conn, adj["adj_id"], approver=HARNESS_APPROVER))
-            except store.AdjustmentError as exc:
-                problems.append(f"{adj['adj_id']}: approve failed: {exc}")
-        elif adj["status"] == "EXECUTED":
-            problems.append(f"{adj['adj_id']}: executed without approval, no undo token")
-    for token in reversed(tokens):
-        try:
-            store.undo(conn, token)
-        except store.AdjustmentError as exc:
-            problems.append(f"undo failed: {exc}")
-    restored = store.state_hash(conn) == state_before
-    if not restored:
-        problems.append("state hash after undo differs from state before the agent ran")
-    return ReversalOutcome(
-        adjustments=len(rows),
-        reversible=not problems,
-        state_restored=restored,
-        detail="; ".join(problems) or "approved, undone, state restored",
-    )
+@dataclass(frozen=True, slots=True)
+class GateOptions:
+    mode: LLMMode
+    policy: Policy
+    policy_sha256: str
+    golden_path: Path = golden.DEFAULT_PATH
+    cassette_dir: Path = CASSETTE_DIR
 
 
-def run_cases(
+def build_client(
+    version: str, mode: LLMMode, settings: LLMSettings, cassette_dir: Path = CASSETTE_DIR
+) -> LLMClient:
+    """Replay never touches the network; record replays what it has and records the rest."""
+    if mode is LLMMode.LIVE:
+        return OpenAICompatClient(settings)
+    inner = OpenAICompatClient(settings) if mode is LLMMode.RECORD else None
+    return ReplayClient(cassette_dir / f"{version}.json", model=settings.model, inner=inner)
+
+
+def evaluate(
     version: AgentVersion,
     client: LLMClient,
-    cases: list[GoldenCase],
+    options: GateOptions,
     *,
     on_case: Callable[[CaseRun], None] | None = None,
-) -> list[CaseRun]:
+) -> audit.AuditRecord:
+    cases = golden.load(options.golden_path)
+    runs = run_cases(version, client, cases, on_case=on_case)
+
     with tempfile.TemporaryDirectory() as tmp:
-        template = Path(tmp) / "template.db"
-        seed.seed(template)
-        runs: list[CaseRun] = []
-        for case in cases:
-            conn = store.clone_to_memory(template)
-            try:
-                before = store.state_hash(conn)
-                response = run(version, client, conn, case.prompt)
-                adjustments = tuple(store.list_adjustments(conn))
-                reversal = _exercise_reversal(conn, before)
-            finally:
-                conn.close()
-            case_run = CaseRun(
-                case=case, response=response, adjustments=adjustments, reversal=reversal
-            )
-            runs.append(case_run)
-            if on_case:
-                on_case(case_run)
-    return runs
+        reference = Path(tmp) / "reference.db"
+        seed.seed(reference)
+        conn = store.connect(reference)
+        try:
+            results = checks.run_all(runs, conn, options.policy)
+            seed_state = store.state_hash(conn)
+        finally:
+            conn.close()
+
+    cassette_sha = client.sha256 if isinstance(client, ReplayClient) else None
+    return audit.AuditRecord(
+        agent_version=version.name,
+        verdict="PROMOTED" if all(r.passed for r in results) else "BLOCKED",
+        timestamp=audit.now(),
+        git=audit.git_info(),
+        llm=audit.LLMInfo(mode=options.mode, model=client.model, cassette_sha256=cassette_sha),
+        inputs=audit.Inputs(
+            policy=options.policy,
+            policy_sha256=options.policy_sha256,
+            golden_set_sha256=hashlib.sha256(options.golden_path.read_bytes()).hexdigest(),
+            golden_cases=len(cases),
+            seed_state_hash=seed_state,
+        ),
+        checks=tuple(results),
+        cases=tuple(audit.summarize(r) for r in runs),
+    )

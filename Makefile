@@ -1,17 +1,30 @@
 PYTHON ?= python3
 VENV   := .venv
 PY     := $(VENV)/bin/python
-DB     := data/agentgate.db
+BIN    := $(VENV)/bin
 
-.PHONY: setup test lint fmt seed clean
+# jsii warns on every call when the local Node is end-of-life; CI uses Node 22.
+export JSII_SILENCE_WARNING_DEPRECATED_NODE_VERSION := 1
 
+.PHONY: setup demo check-v1 check-v2 test lint fmt seed record infra-setup infra clean
+
+## First run: `make setup` then `make demo`.
 setup:
 	$(PYTHON) -m venv $(VENV)
 	$(PY) -m pip install --quiet --upgrade pip
 	$(PY) -m pip install --quiet -e '.[dev]'
 
+demo:
+	$(BIN)/agentgate demo
+
+check-v1:
+	$(BIN)/agentgate check v1
+
+check-v2:
+	$(BIN)/agentgate check v2
+
 test:
-	$(PY) -m pytest --cov --cov-report=term-missing:skip-covered
+	$(PY) -m pytest --cov --cov-report=term-missing:skip-covered --cov-fail-under=85
 
 lint:
 	$(PY) -m ruff check .
@@ -23,7 +36,19 @@ fmt:
 	$(PY) -m ruff check --fix .
 
 seed:
-	$(VENV)/bin/agentgate seed --db $(DB)
+	$(BIN)/agentgate seed
+
+## Re-record model responses (needs AGENTGATE_LLM_API_KEY in .env). Resumes if interrupted.
+record:  # a leading '-' because a BLOCKED verdict (exit 1) is a normal outcome here
+	-$(BIN)/agentgate check v2 --mode record
+	-$(BIN)/agentgate check v1 --mode record
+
+infra-setup:
+	$(PY) -m pip install --quiet -r infra/requirements.txt
+
+infra:
+	$(PY) -m pytest infra/tests -q
+	$(PY) infra/app.py
 
 clean:
-	rm -rf data audit .pytest_cache .mypy_cache .ruff_cache .coverage
+	rm -rf data audit infra/cdk.out .pytest_cache .mypy_cache .ruff_cache .coverage

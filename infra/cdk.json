@@ -1,0 +1,8 @@
+{
+  "app": "python app.py",
+  "context": {
+    "agentModelId": "amazon.nova-pro-v1:0",
+    "githubOwner": "akshaykumarhp",
+    "githubRepo": "agentGate"
+  }
+}
