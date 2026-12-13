@@ -74,6 +74,19 @@ def test_rate_limit_honours_retry_after() -> None:
     assert sleeps == [7.0]
 
 
+def test_long_retry_after_fails_fast() -> None:
+    sleeps: list[float] = []
+    quota = _status_error(
+        openai.RateLimitError,
+        429,
+        "Rate limit reached on tokens per day (TPD)",
+        **{"retry-after": "245"},
+    )
+    with pytest.raises(LLMError, match="daily token quota reached; it asks to wait 4 min"):
+        _client([quota, OK], sleeps).generate(MSGS, [])
+    assert sleeps == []
+
+
 def test_misnamed_tool_is_retried_without_sleeping() -> None:
     sleeps: list[float] = []
     bad = _status_error(openai.BadRequestError, 400, "Tool call validation failed: 'json'")

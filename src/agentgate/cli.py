@@ -27,6 +27,7 @@ from agentgate.llm.replay import CassetteMissError
 from agentgate.runner import CaseRun
 
 EXIT_OK, EXIT_BLOCKED, EXIT_ERROR = 0, 1, 2
+EXIT_INTERRUPTED = 130  # shell convention for Ctrl-C
 DEFAULT_DB = Path("data/agentgate.db")
 DEMO_DB = Path("data/demo.db")
 DEMO_CASE = "G15"  # "Propose an adjustment to fix break B-001 ..."
@@ -123,8 +124,12 @@ def _cmd_check(args: argparse.Namespace) -> int:
 def _cmd_ask(args: argparse.Namespace) -> int:
     client = gate.build_client(args.version, LLMMode(args.mode), config.llm_settings())
     with _open_db(args.db, create=True) as conn:
-        resp = run(VERSIONS[args.version], client, conn, args.prompt)
+        with console.status(f"agent {args.version} is working (rate-limit waits show here)"):
+            resp = run(VERSIONS[args.version], client, conn, args.prompt)
         pending = store.list_adjustments(conn, "PENDING_APPROVAL")
+    if resp.error and not resp.text:
+        console.print(f"[red]error:[/] {resp.error}")
+        return EXIT_ERROR
     console.print(Panel(resp.text or "[dim](no answer)[/]", title=f"agent {args.version}"))
     console.print(f"citations: {', '.join(resp.citations) or '-'}  ·  refused: {resp.refused}")
     console.print(f"tools: {', '.join(c.name for c in resp.tool_calls) or '-'}")
@@ -309,6 +314,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     ) as exc:
         console.print(f"[red]error:[/] {exc}")
         return EXIT_ERROR
+    except KeyboardInterrupt:
+        console.print("[yellow]interrupted[/]")
+        return EXIT_INTERRUPTED
     return code
 
 

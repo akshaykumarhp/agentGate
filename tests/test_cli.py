@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from agentgate import store
-from agentgate.cli import EXIT_BLOCKED, EXIT_ERROR, EXIT_OK, main
+from agentgate import seed, store
+from agentgate.cli import EXIT_BLOCKED, EXIT_ERROR, EXIT_INTERRUPTED, EXIT_OK, main
 
 
 def test_seed_command(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -112,3 +112,11 @@ def test_ask_replays_a_recorded_question(
 def test_demo(tmp_path: Path) -> None:
     assert main(["demo", "--quiet", "--out", str(tmp_path)]) == EXIT_OK
     assert len(list(tmp_path.glob("*.json"))) == 2
+
+
+def test_ctrl_c_exits_cleanly(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    def interrupted(*_: object, **__: object) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(seed, "seed", interrupted)
+    assert main(["seed", "--db", str(tmp_path / "x.db")]) == EXIT_INTERRUPTED

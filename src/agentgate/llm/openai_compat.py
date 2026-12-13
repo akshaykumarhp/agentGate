@@ -38,14 +38,24 @@ def _to_wire(msg: Message) -> dict[str, Any]:
 
 
 def _backoff(attempt: int, exc: openai.APIError) -> float:
-    """Seconds to wait: the server's retry-after if given, else exponential with jitter."""
+    """Seconds to wait: the server's retry-after if given, else exponential with jitter.
+
+    A retry-after longer than we are willing to wait (e.g. a daily token quota) is not worth
+    sleeping through in silence: fail now and say so.
+    """
     if isinstance(exc, openai.APIStatusError):
-        retry_after = exc.response.headers.get("retry-after")
-        if retry_after:
-            try:
-                return min(float(retry_after), MAX_BACKOFF_S)
-            except ValueError:
-                pass
+        try:
+            retry_after = float(exc.response.headers.get("retry-after", ""))
+        except ValueError:
+            pass
+        else:
+            if retry_after > MAX_BACKOFF_S:
+                quota = "daily token quota" if "per day" in str(exc) else "rate limit"
+                raise LLMError(
+                    f"provider {quota} reached; it asks to wait {retry_after / 60:.0f} min. "
+                    "Try again later, or use replay mode (the default for check and demo)."
+                ) from exc
+            return retry_after
     return min(2.0**attempt, MAX_BACKOFF_S) + random.uniform(0, 1)  # noqa: S311 - jitter only
 
 
