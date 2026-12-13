@@ -6,7 +6,7 @@ BIN    := $(VENV)/bin
 # jsii warns on every call when the local Node is end-of-life; CI uses Node 22.
 export JSII_SILENCE_WARNING_DEPRECATED_NODE_VERSION := 1
 
-.PHONY: setup demo check-v1 check-v2 test lint fmt seed record infra-setup infra clean
+.PHONY: setup demo report check-v1 check-v2 test lint fmt seed record infra-setup infra clean
 
 ## First run: `make setup` then `make demo`.
 setup:
@@ -15,7 +15,10 @@ setup:
 	$(PY) -m pip install --quiet -e '.[dev]'
 
 demo:
-	$(BIN)/agentgate demo
+	$(BIN)/agentgate demo --quiet
+
+report:
+	$(BIN)/agentgate report
 
 check-v1:
 	$(BIN)/agentgate check v1
@@ -51,4 +54,4 @@ infra:
 	$(PY) infra/app.py
 
 clean:
-	rm -rf data audit infra/cdk.out .pytest_cache .mypy_cache .ruff_cache .coverage
+	rm -rf data audit report infra/cdk.out .pytest_cache .mypy_cache .ruff_cache .coverage

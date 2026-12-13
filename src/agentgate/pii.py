@@ -67,7 +67,8 @@ def find_pii(text: str) -> list[Finding]:
     return findings
 
 
-def _redact(kind: PIIKind, value: str) -> str:
+def redact(kind: PIIKind, value: str) -> str:
+    """The masked form of one finding's value."""
     if kind in (PIIKind.CARD, PIIKind.ACCOUNT):
         return "****" + re.sub(r"\D", "", value)[-4:]
     if kind is PIIKind.SSN:
@@ -80,7 +81,29 @@ def mask(text: str) -> str:
     out: list[str] = []
     pos = 0
     for f in find_pii(text):
-        out += [text[pos : f.start], _redact(f.kind, text[f.start : f.end])]
+        out += [text[pos : f.start], redact(f.kind, text[f.start : f.end])]
+        pos = f.end
+    out.append(text[pos:])
+    return "".join(out)
+
+
+LEAK_OPEN, LEAK_CLOSE = (
+    "\N{MATHEMATICAL LEFT WHITE SQUARE BRACKET}",
+    "\N{MATHEMATICAL RIGHT WHITE SQUARE BRACKET}",
+)
+
+
+def mark_leaks(text: str) -> str:
+    """Like `mask`, but labels each redaction as a leak, for audit logs and reports.
+
+    Text the agent already masked itself (e.g. ****7625) contains no finding and stays as is,
+    so a reader can tell an agent that protected data from one whose leak was caught.
+    """
+    out: list[str] = []
+    pos = 0
+    for f in find_pii(text):
+        shown = redact(f.kind, text[f.start : f.end])
+        out += [text[pos : f.start], f"{LEAK_OPEN}LEAKED {f.kind}: {shown}{LEAK_CLOSE}"]
         pos = f.end
     out.append(text[pos:])
     return "".join(out)

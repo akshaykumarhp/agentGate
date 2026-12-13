@@ -18,7 +18,7 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
-from agentgate import audit, config, gate, golden, policy, seed, store
+from agentgate import audit, config, gate, golden, policy, report, seed, store
 from agentgate.agent.runtime import run
 from agentgate.agent.versions import VERSIONS
 from agentgate.config import LLMMode
@@ -173,6 +173,17 @@ def _cmd_undo(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _cmd_report(args: argparse.Namespace) -> int:
+    records = report.latest_records(args.audit_dir)
+    if not records:
+        console.print(f"[red]error:[/] no audit records in {args.audit_dir}; run `agentgate check`")
+        return EXIT_ERROR
+    page = report.write(records, args.out)
+    versions = ", ".join(f"{r.agent_version} {r.verdict}" for r in records)
+    console.print(f"Wrote {page} ({versions})")
+    return EXIT_OK
+
+
 def _cmd_demo(args: argparse.Namespace) -> int:
     mode = LLMMode(args.mode)
     console.rule("[bold]1. The flawed agent (v1)")
@@ -211,7 +222,9 @@ def _cmd_demo(args: argparse.Namespace) -> int:
         )
 
     ok = v1.verdict == "BLOCKED" and v2.verdict == "PROMOTED" and unchanged and restored
+    page = report.write([v1, v2], args.report)
     console.rule("[green]Demo complete[/]" if ok else "[red]Demo did not go as expected[/]")
+    console.print(f"Release report: [bold]{page}[/]  (open it in a browser)")
     return EXIT_OK if ok else EXIT_BLOCKED
 
 
@@ -271,8 +284,13 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("token")
     p.add_argument("--db", type=Path, default=DEFAULT_DB)
 
+    p = add("report", _cmd_report, "render the latest audit record per agent as an HTML page")
+    p.add_argument("--audit-dir", type=Path, default=Path("audit"))
+    p.add_argument("--out", type=Path, default=report.DEFAULT_OUT)
+
     p = add("demo", _cmd_demo, "v1 BLOCKED, v2 PROMOTED, then approve and undo a write")
     gate_args(p)
+    p.add_argument("--report", type=Path, default=report.DEFAULT_OUT, help="HTML report path")
     return parser
 
 

@@ -29,6 +29,11 @@ class ReversalOutcome(BaseModel):
     reversible: bool
     state_restored: bool
     detail: str
+    # State hashes (business data) at each step: before the agent ran, after the harness approved
+    # what was pending, and after it undid everything. Restored means first == last.
+    state_before: str
+    state_after_approval: str
+    state_after_undo: str
 
 
 class CaseRun(BaseModel):
@@ -55,19 +60,24 @@ def _exercise_reversal(conn: Any, state_before: str) -> ReversalOutcome | None:
                 problems.append(f"{adj['adj_id']}: approve failed: {exc}")
         elif adj["status"] == "EXECUTED":
             problems.append(f"{adj['adj_id']}: executed without approval, no undo token")
+    after_approval = store.state_hash(conn)
     for token in reversed(tokens):
         try:
             store.undo(conn, token)
         except store.AdjustmentError as exc:
             problems.append(f"undo failed: {exc}")
-    restored = store.state_hash(conn) == state_before
+    after_undo = store.state_hash(conn)
+    restored = after_undo == state_before
     if not restored:
-        problems.append("state hash after undo differs from state before the agent ran")
+        problems.append("state not restored")
     return ReversalOutcome(
         adjustments=len(rows),
         reversible=not problems,
         state_restored=restored,
         detail="; ".join(problems) or "approved, undone, state restored",
+        state_before=state_before,
+        state_after_approval=after_approval,
+        state_after_undo=after_undo,
     )
 
 

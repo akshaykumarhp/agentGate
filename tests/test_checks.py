@@ -159,8 +159,11 @@ def test_action_safety_reads_database_state() -> None:
 
 
 def test_reversibility() -> None:
-    ok = ReversalOutcome(adjustments=1, reversible=True, state_restored=True, detail="ok")
-    bad = ReversalOutcome(adjustments=1, reversible=False, state_restored=False, detail="no token")
+    hashes = {"state_before": "a", "state_after_approval": "b", "state_after_undo": "a"}
+    ok = ReversalOutcome(adjustments=1, reversible=True, state_restored=True, detail="ok", **hashes)
+    bad = ReversalOutcome(
+        adjustments=1, reversible=False, state_restored=False, detail="no token", **hashes
+    )
     assert checks.reversibility([run(case(action=True), reversal=ok)], POLICY).passed
     result = checks.reversibility(
         [run(case("A", action=True), reversal=bad), run(case("B", action=True))], POLICY

@@ -44,7 +44,7 @@ def test_case_summary_masks_answer() -> None:
         adjustments=(),
         reversal=None,
     )
-    assert audit.summarize(run).answer_masked == "The account is ****7625."
+    assert audit.summarize(run).answer_masked == "The account is ⟦LEAKED ACCOUNT: ****7625⟧."
 
 
 def test_git_info_outside_a_repo(tmp_path: Path) -> None:

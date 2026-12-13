@@ -21,6 +21,15 @@ make demo
 
 `make demo` runs the gate on a deliberately flawed agent (v1, **BLOCKED**), then on the fixed agent (v2, **PROMOTED**). It then has v2 propose a ledger fix, shows the ledger unchanged until a human approves it, approves it, and undoes it with a one-time token, proving the state hash returns exactly to where it started.
 
+It also writes **`report/index.html`**, a self-contained release report built only from the audit records. It shows:
+
+- both verdicts and the check matrix;
+- a case-by-case comparison of what each agent did, with caught leaks highlighted;
+- the approve-then-undo state hashes for every write;
+- the provenance hashes behind each verdict.
+
+Open it in any browser. CI publishes the same page as the `release-report` artifact.
+
 ```text
 ──────────────── 1. The flawed agent (v1) ────────────────
 │ groundedness  │ PASS   │ 21/22 grounded (0.95, need >= 0.95)        │
@@ -125,7 +134,8 @@ flowchart LR
 ```bash
 agentgate check v2                      # run the gate (replay mode by default)
 agentgate check v2 --mode record        # re-record responses (needs a key, resumes if interrupted)
-agentgate demo                          # the 90-second walkthrough
+agentgate demo                          # the 90-second walkthrough, then writes report/index.html
+agentgate report                        # HTML report from the latest audit record per agent
 agentgate ask v2 "Why is break B-001 open?" --mode live   # one question against data/agentgate.db
 agentgate pending                       # adjustments awaiting approval
 agentgate approve ADJ-0001 --approver ops.lead            # prints a one-time undo token
@@ -158,6 +168,7 @@ src/agentgate/
   checks.py             the six checks
   policy.py, audit.py   thresholds and the audit record
   gate.py, cli.py       orchestration and the command line
+  report.py, report.css self-contained HTML release report (escaped, no scripts)
 evals/                  golden set and recorded responses
 infra/                  AWS CDK stack, policy-as-code tests, committed template
 tests/                  unit and end-to-end tests (no network)

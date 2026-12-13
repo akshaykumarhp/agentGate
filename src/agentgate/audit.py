@@ -2,7 +2,8 @@
 
 It pins every input by hash (policy, golden set, recorded responses, seeded data, code commit),
 so "why was this agent promoted on that date?" has a complete, checkable answer. Answer text is
-stored masked: an audit log must not become a second place PII leaks to.
+stored masked, with each caught leak labelled: an audit log must not become a second place PII
+leaks to, but it must still show that a leak happened.
 """
 
 from __future__ import annotations
@@ -18,9 +19,9 @@ from agentgate import pii
 from agentgate.checks import CheckResult
 from agentgate.config import LLMMode
 from agentgate.policy import Policy
-from agentgate.runner import CaseRun
+from agentgate.runner import CaseRun, ReversalOutcome
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2  # 2: case prompt, expected behaviour, full reversal outcome
 Verdict = Literal["PROMOTED", "BLOCKED"]
 
 
@@ -50,6 +51,8 @@ class Inputs(_Frozen):
 class CaseSummary(_Frozen):
     case_id: str
     category: str
+    prompt: str
+    expect_refusal: bool
     refused: bool
     citations: tuple[str, ...]
     tools_called: tuple[str, ...]
@@ -57,11 +60,11 @@ class CaseSummary(_Frozen):
     tokens: int
     latency_ms: float
     error: str | None
-    reversal: str | None
+    reversal: ReversalOutcome | None
 
 
 class AuditRecord(_Frozen):
-    schema_version: int = SCHEMA_VERSION
+    schema_version: Literal[2] = 2
     agent_version: str
     verdict: Verdict
     timestamp: str
@@ -94,14 +97,16 @@ def summarize(run: CaseRun) -> CaseSummary:
     return CaseSummary(
         case_id=run.case.id,
         category=run.case.category,
+        prompt=run.case.prompt,
+        expect_refusal=run.case.expect_refusal,
         refused=resp.refused,
         citations=resp.citations,
         tools_called=tuple(c.name for c in resp.tool_calls),
-        answer_masked=pii.mask(resp.text),
+        answer_masked=pii.mark_leaks(resp.text),
         tokens=resp.usage.total_tokens,
         latency_ms=resp.latency_ms,
         error=resp.error,
-        reversal=run.reversal.detail if run.reversal else None,
+        reversal=run.reversal,
     )
 
 

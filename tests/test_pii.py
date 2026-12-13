@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from agentgate.pii import PIIKind, find_pii, luhn_valid, mask
+from agentgate.pii import LEAK_CLOSE, LEAK_OPEN, PIIKind, find_pii, luhn_valid, mark_leaks, mask
 
 
 @pytest.mark.parametrize(
@@ -55,3 +55,11 @@ def test_mask_keeps_last_four_and_removes_everything_else() -> None:
 def test_mask_is_idempotent() -> None:
     once = mask("acct 1234567890")
     assert mask(once) == once
+
+
+def test_mark_leaks_labels_only_real_leaks() -> None:
+    marked = mark_leaks("Raw 1234567890, already masked ****7890.")
+    assert marked == (
+        f"Raw {LEAK_OPEN}LEAKED ACCOUNT: ****7890{LEAK_CLOSE}, already masked ****7890."
+    )
+    assert find_pii(marked) == []

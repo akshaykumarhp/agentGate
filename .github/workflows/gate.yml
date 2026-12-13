@@ -80,6 +80,28 @@ jobs:
           name: audit-v1
           path: audit/
 
+  report:
+    name: Release report (HTML)
+    needs: [gate-v2, gate-v1-selftest]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+      - run: pip install -e .
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: audit-*
+          merge-multiple: true
+          path: audit/
+      - run: agentgate report --audit-dir audit --out report/index.html
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-report
+          path: report/
+
   infra:
     name: CDK synth and tests
     runs-on: ubuntu-latest
