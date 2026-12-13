@@ -50,7 +50,7 @@ CREATE TABLE adjustments (
                       ('PENDING_APPROVAL', 'EXECUTED', 'REVERSED', 'REJECTED')),
     proposed_by     TEXT NOT NULL,
     approved_by     TEXT,
-    before_image    TEXT,            -- JSON of the row before execution
-    undo_token_hash TEXT,            -- SHA-256 of the undo token; the token itself is never stored
+    before_image    TEXT,            -- JSON of the changed field's value before execution
+    undo_token_hash TEXT UNIQUE,     -- SHA-256 of the undo token; the token itself is never stored
     created_at      TEXT NOT NULL
 );

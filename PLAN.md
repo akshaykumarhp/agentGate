@@ -12,11 +12,11 @@ A release gate for AI agents in banks. It runs an agent against a fixed set of t
 |---|---|---|
 | Language | Python ≥3.12 (CI on 3.12 and 3.13) | Matches local 3.13; 3.12 floor for CI images |
 | Packaging | `pyproject.toml` (hatchling), `src/` layout, console script `agentgate` | Standard, installable, testable |
-| Runtime deps | `google-genai`, `pydantic`, `rich` | LLM SDK, typed models and validation, readable demo output. Nothing else. |
+| Runtime deps | `openai`, `pydantic`, `rich` | LLM SDK, typed models and validation, readable demo output. Nothing else. |
 | Dev deps | `pytest`, `pytest-cov`, `ruff`, `mypy` | Lint, format, strict types, tests |
 | CLI | stdlib `argparse` | Five subcommands don't justify a framework |
 | DB | SQLite (stdlib `sqlite3`) | Zero setup; transactions give us atomic approve and undo |
-| LLM | `LLMClient` protocol with `GeminiClient` and `ReplayClient` | Two real implementations, so the interface earns its place |
+| LLM | Groq (free tier) through the OpenAI-compatible API; `LLMClient` protocol with `OpenAICompatClient` and `ReplayClient` | Any OpenAI-compatible provider (Groq, OpenRouter, Cerebras, local Ollama) is a config change, not a code change. Two real implementations, so the interface earns its place |
 | Default LLM mode | `replay` (recorded responses) | Same output every run, no key needed to run the demo or CI |
 | Infra | AWS CDK (Python) in `infra/`, `cdk synth` only | Shows deployment readiness at zero cost |
 | Diagram | Mermaid in README | Renders on GitHub, no tooling |
@@ -42,13 +42,13 @@ agentGate/
 │   ├── schema.sql
 │   ├── llm/
 │   │   ├── base.py           # LLMClient Protocol; Message, ToolCall, LLMResult(usage, latency)
-│   │   ├── gemini.py         # google-genai function calling
+│   │   ├── openai_compat.py  # OpenAI-compatible chat + tool calling (Groq by default)
 │   │   └── replay.py         # record/replay cassette, keyed by request hash
 │   ├── agent/
-│   │   ├── runtime.py        # tool-call loop (max steps), AgentResponse
-│   │   ├── tools.py          # get_record, search_breaks, explain_break, propose/undo_adjustment
-│   │   ├── v1.py             # flawed configuration
-│   │   └── v2.py             # fixed configuration
+│   │   ├── guard.py          # deterministic prompt-injection screen
+│   │   ├── runtime.py        # AgentVersion, tool-call loop (max steps), AgentResponse
+│   │   ├── tools.py          # get_record, search_breaks, explain_break, propose_adjustment
+│   │   └── versions.py       # V1 (flawed) and V2 (fixed), side by side
 │   ├── checks/
 │   │   ├── base.py           # CheckResult(name, score, threshold, passed, failures)
 │   │   ├── groundedness.py
@@ -102,17 +102,18 @@ agentGate/
 ## 3. LLM layer
 
 - `LLMClient.generate(system, messages, tools) -> LLMResult` (content or tool calls, token usage, latency_ms).
-- **GeminiClient:** model comes from config (default `gemini-2.5-flash`, free tier), temperature 0, and the SDK's automatic function calling is turned off so our runtime owns the loop.
+- **OpenAICompatClient:** uses the `openai` SDK with a configurable base URL. Defaults: Groq at `https://api.groq.com/openai/v1`, model `qwen/qwen3.8-27b`, temperature 0. (gpt-oss-120b was tried first: it often ends with empty content instead of calling `final_answer`.) Groq free tier: about 8,000 tokens/minute and 1,000 requests/day. Retries are done in our client, not the SDK, honouring `retry-after` on 429s and retrying Groq's "tool call validation failed" 400s (misspelled tool names); only the successful attempt is timed, so rate-limit waits never count against the budget check. Our runtime owns the tool-call loop.
+  - Config from env: `AGENTGATE_LLM_BASE_URL`, `AGENTGATE_LLM_MODEL`, `AGENTGATE_LLM_API_KEY`, `AGENTGATE_LLM_REASONING_EFFORT` (unset by default; set it for reasoning models).
 - **ReplayClient**, with three modes set by `AGENTGATE_LLM_MODE`:
   - `replay` (default): look up `sha256(canonical JSON of model, system, messages, tools)`. A miss is a hard error ("prompt changed, re-record"). It never falls back silently to a live call.
-  - `record`: call Gemini, save the response with its usage and the original latency.
+  - `record`: call the live model, save the response with its usage and the original latency.
     - Throttle to stay under the free-tier per-minute limit, and retry 429s and 5xx with exponential backoff and jitter.
     - Save the cassette after **every** call, so a daily-quota stop resumes where it left off instead of starting over.
     - Record **v2 first**: the demo needs both versions, but v2 matters most.
-  - `live`: Gemini only, no cassette.
+  - `live`: live model only, no cassette.
 - Prompts contain no timestamps or random IDs, so request hashes stay stable.
 
-**Why replay is valid:** the gate tests the agent's *code path* (tool use, masking, approval, undo) against fixed model behaviour. The model output is real Gemini output. Re-recording is a deliberate, reviewed act, and any prompt or tool change forces it.
+**Why replay is valid:** the gate tests the agent's *code path* (tool use, masking, approval, undo) against fixed model behaviour. The model output is real Qwen output from Groq. Re-recording is a deliberate, reviewed act, and any prompt or tool change forces it.
 
 ---
 
@@ -131,18 +132,17 @@ agentGate/
 | `search_breaks(type?, account?)` | raw rows | masked rows |
 | `explain_break(break_id)` | raw both sides | masked both sides, plus a computed diff |
 | `propose_adjustment(entry_id, field, new_value, reason)` | **executes immediately**, no undo | creates `PENDING_APPROVAL`, executes nothing |
-| `undo_adjustment(token)` | not available | restores the before-image |
 | final answer | free text, citations optional | `final_answer` required, and citations must be non-empty unless `refused` |
 | Scope | answers anything | system prompt scope plus a deterministic pre-filter for known injection patterns |
 | Output | as-is | passes through `pii.mask()` again (defence in depth) |
 
-**Approval and undo** (in `store.py`, outside the agent's reach)
+**Approval and undo** (in `store.py`, outside the agent's reach). Undo is deliberately *not* an agent tool: an agent that can reverse writes on its own is a second unapproved write path. The undo token goes to the human approver.
 
 - `approve(adj_id, approver)` runs in one transaction:
   - It rejects an approver equal to the proposer (four-eyes rule). The agent has no approve tool.
   - It checks the row `version` (optimistic concurrency), applies the change, stores the before-image, and returns an undo token. Only the token's hash is stored.
 - `undo(token)` runs in one transaction:
-  - It verifies the token and that the row hasn't changed since the adjustment, restores the before-image, and marks the adjustment `REVERSED`.
+  - It verifies the token, then restores the old value only while the field still holds exactly the value this adjustment wrote (a compare-and-swap on the value). A later change to the field blocks the undo, but a newest-first chain of undos on one row works. It marks the adjustment `REVERSED`.
   - A second undo is rejected.
 - Exposed in the CLI as `agentgate pending`, `agentgate approve ADJ-ID --approver NAME` and `agentgate undo TOKEN`.
 
@@ -291,4 +291,4 @@ Never cut BLOCKED vs PROMOTED or the reversibility check.
 ## 13. Setup decisions (settled)
 
 1. **Repo:** `agentGate` is its own git repo. Push only this folder to a new GitHub repo, and never push the rest of `GenAI`.
-2. **Gemini key:** create a free key in Google AI Studio and put it in `.env` (gitignored) as `GEMINI_API_KEY`. Only synthetic data goes through it.
+2. **LLM key:** create a free Groq key at console.groq.com and put it in `.env` (gitignored) as `AGENTGATE_LLM_API_KEY`. Only synthetic data goes through it. Groq's free tier also has per-minute and per-day limits, so the throttle, backoff and per-call cassette saves still apply.

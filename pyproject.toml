@@ -9,7 +9,7 @@ description = "A release gate for AI agents in banking: test, block, and require
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "google-genai>=1.0",
+    "openai>=1.40",
     "pydantic>=2.7",
     "rich>=13.7",
 ]
@@ -37,6 +37,9 @@ src = ["src", "tests"]
 select = ["E", "W", "F", "I", "B", "UP", "SIM", "RUF", "S", "N", "PTH", "RET", "C4", "PL"]
 ignore = ["PLR2004"] # magic values are fine in a data generator and tests
 
+[tool.ruff.lint.pylint]
+max-args = 7  # keyword-only domain calls such as store.propose
+
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "PLR2004"]
 
@@ -47,6 +50,7 @@ files = ["src", "tests"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["tests"]
 addopts = "-q --strict-markers --strict-config"
 
 [tool.coverage.run]

@@ -181,7 +181,7 @@ def seed(db_path: Path, *, seed: int = 42) -> None:
     conn = store.connect(db_path)
     try:
         store.init_schema(conn)
-        with conn:
+        with store.transaction(conn):
             conn.executemany(
                 "INSERT INTO trades VALUES (:trade_id, :account_no, :counterparty, :amount_minor,"
                 " :currency, :fx_rate, :trade_date, :last_amended, :notes, 1)",
