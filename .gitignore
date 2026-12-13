@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.env
+.DS_Store
+
+# runtime outputs
+data/
+audit/
+
+# CDK
+infra/cdk.out/
+node_modules/
